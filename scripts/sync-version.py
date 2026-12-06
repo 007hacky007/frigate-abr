@@ -87,12 +87,17 @@ def fetch_published_tags() -> list[str]:
     )
     with urllib.request.urlopen(token_url, timeout=20) as response:
         token = json.load(response)["token"]
-    request = urllib.request.Request(
-        f"https://{REGISTRY_HOST}/v2/{IMAGE}/tags/list",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    with urllib.request.urlopen(request, timeout=20) as response:
-        return json.load(response).get("tags") or []
+    # The registry pages the list (100 tags by default) and points at the next
+    # page with a Link header, so follow it or later tags silently go missing.
+    tags: list[str] = []
+    url: str | None = f"https://{REGISTRY_HOST}/v2/{IMAGE}/tags/list"
+    while url:
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+        with urllib.request.urlopen(request, timeout=20) as response:
+            tags.extend(json.load(response).get("tags") or [])
+            link = re.search(r'<([^>]+)>;\s*rel="next"', response.headers.get("Link", ""))
+        url = f"https://{REGISTRY_HOST}{link.group(1)}" if link else None
+    return tags
 
 
 def published_versions_table(version: str, tags: list[str]) -> str:
