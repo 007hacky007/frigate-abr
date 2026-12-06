@@ -10,6 +10,17 @@ a `v` tag when you want to stay on a known build.
 
 ## [Unreleased]
 
+## [1.0.7] - 2026-12-07
+
+### Changed
+
+- Update the Frigate base from 0.18.3 to 0.18.4 for all image variants. This is
+  an upstream security release: nginx now forwards WebSocket upgrade headers
+  only to the backends that serve WebSockets, which closes a request smuggling
+  path that allowed unauthenticated admin account creation when the API port is
+  reachable (GHSA-mfpr-ww27-42p4), and the bundled nginx-vod-module moves to
+  v1.11.3. Upgrading is strongly recommended.
+
 ## [1.0.6] - 2026-11-19
 
 ### Changed
@@ -102,7 +113,8 @@ First tagged release, built on Frigate 0.18.0. Earlier history is in the git log
   measurable quality, but the same picture takes roughly 10 to 18 percent more
   bits, so segments now sit closer to their cap.
 
-[Unreleased]: https://github.com/007hacky007/frigate-abr/compare/v1.0.6...HEAD
+[Unreleased]: https://github.com/007hacky007/frigate-abr/compare/v1.0.7...HEAD
+[1.0.7]: https://github.com/007hacky007/frigate-abr/releases/tag/v1.0.7
 [1.0.6]: https://github.com/007hacky007/frigate-abr/releases/tag/v1.0.6
 [1.0.5]: https://github.com/007hacky007/frigate-abr/releases/tag/v1.0.5
 [1.0.4]: https://github.com/007hacky007/frigate-abr/releases/tag/v1.0.4
