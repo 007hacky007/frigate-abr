@@ -10,6 +10,12 @@ a `v` tag when you want to stay on a known build.
 
 ## [Unreleased]
 
+### Fixed
+
+- Free the per-segment lock after each transcode. It was released while still
+  held, so the sidecar kept one small lock object for every segment it had ever
+  transcoded and its memory grew slowly until a restart.
+
 ## [1.0.7] - 2026-12-07
 
 ### Changed
