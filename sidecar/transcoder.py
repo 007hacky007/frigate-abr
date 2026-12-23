@@ -5,6 +5,8 @@ import hashlib
 import logging
 import os
 import shutil
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -140,27 +142,33 @@ class ABRTranscoder:
         self.semaphore = asyncio.Semaphore(max_concurrent)
         self._active_count = 0
         self._count_lock = asyncio.Lock()
-        # Per-segment locks to prevent duplicate concurrent transcodes of the same file
-        self._segment_locks: dict[str, asyncio.Lock] = {}
-        self._segment_locks_lock = asyncio.Lock()
+        # Per-segment locks to prevent duplicate concurrent transcodes of the same
+        # file, each with the number of requests holding or waiting for it
+        self._segment_locks: dict[str, tuple[asyncio.Lock, int]] = {}
 
     @property
     def active_count(self) -> int:
         return self._active_count
 
-    async def _get_segment_lock(self, key: str) -> asyncio.Lock:
-        """Get or create a per-segment lock."""
-        async with self._segment_locks_lock:
-            if key not in self._segment_locks:
-                self._segment_locks[key] = asyncio.Lock()
-            return self._segment_locks[key]
+    @asynccontextmanager
+    async def _segment_lock(self, key: str) -> AsyncIterator[None]:
+        """Hold the lock for one segment, and forget it once nobody uses it.
 
-    async def _release_segment_lock(self, key: str) -> None:
-        """Remove a per-segment lock if no longer held."""
-        async with self._segment_locks_lock:
-            lock = self._segment_locks.get(key)
-            if lock and not lock.locked():
+        Users are counted because lock.locked() cannot answer "is anyone still
+        interested": it is True for the holder itself, and False for a moment
+        while the lock is handed to a waiter.
+        """
+        lock, users = self._segment_locks.get(key, (asyncio.Lock(), 0))
+        self._segment_locks[key] = (lock, users + 1)
+        try:
+            async with lock:
+                yield
+        finally:
+            lock, users = self._segment_locks[key]
+            if users == 1:
                 del self._segment_locks[key]
+            else:
+                self._segment_locks[key] = (lock, users - 1)
 
     def _template(self) -> dict:
         """ffmpeg argument template for the configured hwaccel preset."""
@@ -221,13 +229,10 @@ class ABRTranscoder:
             return None
 
         # Per-segment lock prevents duplicate transcodes of the same segment
-        segment_lock = await self._get_segment_lock(cache_key)
-
-        async with segment_lock:
+        async with self._segment_lock(cache_key):
             # Check again after acquiring segment lock
             if cached.exists() and cached.stat().st_size > 0:
                 cached.touch()
-                await self._release_segment_lock(cache_key)
                 return str(cached)
 
             # Global semaphore limits total concurrent GPU transcodes
@@ -243,11 +248,9 @@ class ABRTranscoder:
                         self._active_count -= 1
 
                 if success:
-                    await self._release_segment_lock(cache_key)
                     return str(cached)
                 cached.unlink(missing_ok=True)
 
-        await self._release_segment_lock(cache_key)
         return None
 
     def _build_cmd(
