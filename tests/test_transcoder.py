@@ -296,3 +296,66 @@ class TestShiftTimestampsContinuityCounters:
             capture_output=True, text=True,
         )
         assert "corrupt" not in r.stderr.lower(), r.stderr
+
+
+class TestSegmentLocks:
+    """One transcode per segment, and no lock left behind once nobody needs it."""
+
+    def _transcoder(self, tmp_path, monkeypatch, succeed=True):
+        calls = []
+
+        async def fake_transcode(recording_path, output_path, *args):
+            calls.append(recording_path)
+            await asyncio.sleep(0.01)
+            if succeed:
+                Path(output_path).write_bytes(b"ts")
+            return succeed
+
+        t = ABRTranscoder("ffmpeg", "preset-vaapi", "0", str(tmp_path / "cache"))
+        monkeypatch.setattr(t, "_transcode", fake_transcode)
+        return t, calls
+
+    def _recording(self, tmp_path, name="00.00.mp4"):
+        src = tmp_path / name
+        src.write_bytes(b"mp4")
+        return str(src)
+
+    TIER = QualityTier("480p", 854, 480, "800k")
+
+    @pytest.mark.parametrize("succeed", [True, False])
+    def test_locks_are_dropped_after_use(self, tmp_path, monkeypatch, succeed):
+        t, _ = self._transcoder(tmp_path, monkeypatch, succeed)
+
+        async def run():
+            for i in range(20):
+                await t.get_or_transcode(self._recording(tmp_path, f"{i}.mp4"), self.TIER)
+
+        asyncio.run(run())
+        assert t._segment_locks == {}
+
+    def test_concurrent_requests_share_one_transcode(self, tmp_path, monkeypatch):
+        t, calls = self._transcoder(tmp_path, monkeypatch)
+        src = self._recording(tmp_path)
+
+        async def run():
+            return await asyncio.gather(*(t.get_or_transcode(src, self.TIER) for _ in range(8)))
+
+        results = asyncio.run(run())
+        assert len(calls) == 1
+        assert len(set(results)) == 1 and results[0] is not None
+        assert t._segment_locks == {}
+
+    def test_cancelled_waiter_leaves_no_lock(self, tmp_path, monkeypatch):
+        t, calls = self._transcoder(tmp_path, monkeypatch)
+        src = self._recording(tmp_path)
+
+        async def run():
+            first = asyncio.create_task(t.get_or_transcode(src, self.TIER))
+            waiter = asyncio.create_task(t.get_or_transcode(src, self.TIER))
+            await asyncio.sleep(0.002)
+            waiter.cancel()
+            await asyncio.gather(first, waiter, return_exceptions=True)
+
+        asyncio.run(run())
+        assert len(calls) == 1
+        assert t._segment_locks == {}
