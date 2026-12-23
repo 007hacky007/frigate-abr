@@ -322,4 +322,4 @@ Frigate's MSEPlayer and WebRTCPlayer don't auto-reconnect when WebSockets are cl
 
 ## License
 
-MIT
+MIT, see [LICENSE](LICENSE).
